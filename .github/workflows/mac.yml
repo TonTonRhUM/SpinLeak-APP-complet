@@ -1,0 +1,65 @@
+# SpinLeak : fabrique la version Mac (un seul .dmg pour les Mac Intel et Apple Silicon).
+# À lancer à la main, pour une version en brouillon. Aucun fichier de l'appli n'est dans ce dépôt : ils sont lus dans le brouillon,
+# puis le .dmg y est ajouté.
+name: Version Mac
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version en brouillon (par exemple v1.2.7)
+        required: true
+      sha256:
+        description: Empreinte du fichier de fabrication
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    env:
+      VERSION: ${{ inputs.version }}
+      EMPREINTE: ${{ inputs.sha256 }}
+    steps:
+      - name: Lire les fichiers du brouillon
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "$VERSION" -R "$GITHUB_REPOSITORY" -p fabrication-mac.zip
+          echo "$EMPREINTE  fabrication-mac.zip" | shasum -a 256 -c -
+          mkdir appli && unzip -q fabrication-mac.zip -d appli
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Installer Electron et electron-builder
+        working-directory: appli
+        run: npm install --no-audit --no-fund
+      - name: Fabriquer le .dmg
+        working-directory: appli
+        run: npx electron-builder --mac --universal --publish never
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      # L'appli construite est lancée sur ce Mac : signature vérifiée, puis elle doit ouvrir sa fenêtre avec le tracker. Sinon, pas de .dmg.
+      - name: Vérifier que l'appli démarre
+        working-directory: appli
+        run: |
+          codesign --verify --deep --strict --verbose=2 sortie/mac-universal/SpinLeak.app
+          export SLPC_USER_DATA="$RUNNER_TEMP/slpc-test"
+          mkdir -p "$SLPC_USER_DATA"
+          sortie/mac-universal/SpinLeak.app/Contents/MacOS/SpinLeak --remote-debugging-port=9555 > "$RUNNER_TEMP/app.log" 2>&1 &
+          APP=$!
+          for i in $(seq 1 45); do
+            sleep 2
+            if curl -s http://127.0.0.1:9555/json | grep -q 'tracker.html'; then echo "OK : l'appli a démarré, le tracker est chargé"; kill $APP; exit 0; fi
+          done
+          echo "L'appli n'a pas démarré"; cat "$RUNNER_TEMP/app.log"; kill $APP || true; exit 1
+      - name: Ajouter le .dmg au brouillon
+        working-directory: appli
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          shasum -a 256 sortie/SpinLeak-Mac.dmg
+          gh release upload "$VERSION" sortie/SpinLeak-Mac.dmg -R "$GITHUB_REPOSITORY" --clobber
