@@ -12,13 +12,17 @@ on:
       sha256:
         description: Empreinte du fichier de fabrication
         required: true
+      mac:
+        description: Type de Mac (Intel par défaut, les autres sont souvent pris)
+        required: true
+        default: macos-15-intel
 
 permissions:
   contents: write
 
 jobs:
   mac:
-    runs-on: macos-latest
+    runs-on: ${{ inputs.mac }}
     timeout-minutes: 30
     env:
       VERSION: ${{ inputs.version }}
